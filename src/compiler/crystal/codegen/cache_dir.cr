@@ -193,6 +193,8 @@ module Crystal
 
     # Locks the global cache lock for the duration of the block.
     private def synchronize(&)
+      Dir.mkdir_p(dir)
+
       File.open(join(CACHE_LOCK_FILENAME), "a+") do |file|
         file.flock_exclusive { yield }
       end
@@ -204,51 +206,32 @@ module Crystal
     end
 
     def self.search_cache_directory
+      if cache_dir = ENV["CRYSTAL_CACHE_DIR"]?
+        return cache_dir
+      end
+
       # Try to use one of these as a cache directory, in order
-      candidates = {% begin %}
-        [
-          ENV["CRYSTAL_CACHE_DIR"]?,
-          {% if flag?(:windows) %}
-            ENV["LOCALAPPDATA"]?.try { |dir| "#{dir}/crystal/cache" },
-            ENV["USERPROFILE"]?.try { |home| "#{home}/.cache/crystal" },
-            ENV["USERPROFILE"]?.try { |home| "#{home}/.crystal" },
-          {% else %}
-            ENV["XDG_CACHE_HOME"]?.try { |home| "#{home}/crystal" },
-            ENV["HOME"]?.try { |home| "#{home}/.cache/crystal" },
-            ENV["HOME"]?.try { |home| "#{home}/.crystal" },
-          {% end %}
-          ".crystal",
-        ]
-      {% end %}
-      candidates = candidates
-        .compact
-        .map! { |file| File.expand_path(file) }
-        .uniq!
-
-      # Return the first one for which we could create a directory
-      candidates.each do |candidate|
-        Dir.mkdir_p(candidate)
-        return candidate
-      rescue File::Error
-        # Try next one
+      each_cache_dir_candidate do |candidate|
+        return candidate.to_s
       end
 
-      msg = String.build do |io|
-        io.puts "Error: can't create cache directory."
-        io.puts
-        io.puts "Crystal needs a cache directory. These directories were candidates for it:"
-        io.puts
-        candidates.each do |candidate|
-          io << " - " << candidate << '\n'
+      # If the environment configuration has no home path, use a local directory
+      return ".crystal"
+    end
+
+    private def self.each_cache_dir_candidate(&)
+      {% if flag?(:windows) %}
+        if local_appdata = ENV["LOCALAPPDATA"]?
+          yield ::Path[local_appdata, "crystal", "cache"]
         end
-        io.puts
-        io.puts "but none of them are writable."
-        io.puts
-        io.puts "Please specify a writable cache directory by setting the CRYSTAL_CACHE_DIR environment variable."
+      {% else %}
+        if xdg_cache_home = ENV["XDG_CACHE_HOME"]?
+          yield ::Path[xdg_cache_home, "crystal"]
+        end
+      {% end %}
+      if home = ENV[{{ flag?(:windows) ? "USERPROFILE" : "HOME" }}]?
+        yield ::Path[home, ".cache", "crystal"]
       end
-
-      puts msg
-      exit 1
     end
   end
 end
