@@ -56,4 +56,42 @@ describe "`crystal build`" do
       File::Info.executable?(output_path).should be_false
     end
   end
+
+  describe "cache dir" do
+    it "creates cache dir if not exists" do
+      with_tempfile("cache-dir", "hello.o") do |cache_dir, output_path|
+        fixture = fixture_path("empty-hello-world.cr")
+        Dir.mkdir_p(File.dirname(cache_dir))
+        crystal("build", "--prelude=empty", "-o", output_path, fixture, env: {"CRYSTAL_CACHE_DIR" => cache_dir})
+          .should(be_success)
+        Dir.exists?(cache_dir).should(be_true)
+      end
+    end
+
+    it "fails when cache dir cannot be created" do
+      with_tempfile("cache-dir", "hello.o") do |cache_dir, output_path|
+        fixture = fixture_path("empty-hello-world.cr")
+        Dir.mkdir_p(File.dirname(cache_dir))
+        File.touch(cache_dir)
+
+        crystal("build", "--prelude=empty", "-o", output_path, fixture, env: {"CRYSTAL_CACHE_DIR" => cache_dir})
+          .should(be_failure)
+          .error.should contain "Failed to lock compiler cache"
+      end
+    end
+
+    it "fails when cache dir is not writable" do
+      pending! if {{ flag?(:win32) }}
+      with_tempfile("cache-dir", "hello.o") do |cache_dir, output_path|
+        fixture = fixture_path("empty-hello-world.cr")
+        Dir.mkdir_p(cache_dir, 0o444) # make cache dir read-only
+
+        crystal("build", "--prelude=empty", "-o", output_path, fixture, env: {"CRYSTAL_CACHE_DIR" => cache_dir})
+          .should(be_failure)
+          .error.should contain "Failed to lock compiler cache"
+      ensure
+        File.chmod(cache_dir, :owner_write)
+      end
+    end
+  end
 end

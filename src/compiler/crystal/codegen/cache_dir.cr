@@ -72,24 +72,28 @@ module Crystal
       file = nil
 
       begin
-        synchronize do
-          if owner = @owners[cachedir]?
-            return false unless owner.same?(Fiber.current)
+        begin
+          synchronize do
+            if owner = @owners[cachedir]?
+              return false unless owner.same?(Fiber.current)
 
-            # This process already holds the lock, we can borrow it from the outer-scope. No need to open + flock.
-          else
-            Dir.mkdir_p(cachedir)
+              # This process already holds the lock, we can borrow it from the outer-scope. No need to open + flock.
+            else
+              Dir.mkdir_p(cachedir)
 
-            file = try_lock_impl?(cachedir, shared: shared)
-            return false unless file
+              file = try_lock_impl?(cachedir, shared: shared)
+              return false unless file
 
-            unless shared
-              # Remember the fiber that owns the lock for reentrancy.
-              @owners[cachedir] = Fiber.current
+              unless shared
+                # Remember the fiber that owns the lock for reentrancy.
+                @owners[cachedir] = Fiber.current
+              end
             end
-          end
 
-          File.touch(cachedir)
+            File.touch(cachedir)
+          end
+        rescue ex : File::Error
+          raise CompilerError.new("Failed to lock compiler cache: #{ex.message}", :usage_error)
         end
 
         yield cachedir
@@ -176,6 +180,8 @@ module Crystal
           .skip(@rotate)
           .each { |(cachedir, _)| cleanup(cachedir) }
       end
+    rescue ex : File::Error
+      raise CompilerError.new("Failed to cleanup compiler cache: #{ex.message}", :usage_error)
     end
 
     private def cleanup(cachedir)
